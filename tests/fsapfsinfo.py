@@ -1,6 +1,7 @@
 """Tests for the libfsapfs fsapfsinfo stat (-E or -F) output parser."""
 
 import io
+import json
 import unittest
 
 from libfsapfs import fsapfsinfo
@@ -41,11 +42,12 @@ class FsApfsInfoOutputParserTest(test_lib.BaseTestCase):
         with self.assertRaises(RuntimeError):
             parser._parse_date_time("bogus")
 
+        with self.assertRaises(RuntimeError):
+            parser._parse_date_time("Bog 20, 2026 17:44:28 UTC")
+
     def test_parse(self):
         """Tests the parse function with fsapfsinfo stat output."""
-        test_file = self._get_test_file_path(
-            ["macos-26.7.2", "fsapfsinfo.apfs.36.txt"]
-        )
+        test_file = self._get_test_file_path(["macos-26.7.2", "fsapfsinfo.apfs.36.txt"])
         self._skip_if_path_not_exists(test_file)
 
         with open(test_file, encoding="utf-8") as file_object:
@@ -131,6 +133,68 @@ class FsApfsInfoOutputParserTest(test_lib.BaseTestCase):
             parser.parse(
                 io.StringIO("fsapfsinfo 20261030\n\nFile entry:\n\tUnknown\t: 1\n")
             )
+
+    def test_parse_decimal(self):
+        """Tests the _parse_decimal function."""
+        parser = fsapfsinfo.FsApfsInfoOutputParser()
+
+        self.assertEqual(parser._parse_decimal("1000"), 1000)
+
+        with self.assertRaises(RuntimeError):
+            parser._parse_decimal("bogus")
+
+    def test_parse_file_mode(self):
+        """Tests the _parse_file_mode function."""
+        parser = fsapfsinfo.FsApfsInfoOutputParser()
+
+        self.assertEqual(parser._parse_file_mode("-rw-r--r-- (0100644)"), 0o100644)
+
+        with self.assertRaises(RuntimeError):
+            parser._parse_file_mode("-rw-r--r-- (bogus)")
+
+    def test_parse_header(self):
+        """Tests the _parse_header function."""
+        parser = fsapfsinfo.FsApfsInfoOutputParser()
+
+        # Too short, another program, no empty line and an unsupported version.
+        for lines in (
+            ["fsapfsinfo 20261030\n"],
+            ["bogus 20261030\n", "\n"],
+            ["fsapfsinfo 20261030\n", "bogus\n"],
+            ["fsapfsinfo bogus\n", "\n"],
+        ):
+            result = {}
+            with self.assertRaises(RuntimeError):
+                parser._parse_header(lines, result)
+
+            self.assertEqual(result, {})
+
+    def test_parse_section_file_entry(self):
+        """Tests the _parse_section_file_entry function."""
+        parser = fsapfsinfo.FsApfsInfoOutputParser()
+
+        result = {}
+        with self.assertRaises(RuntimeError):
+            parser._parse_section_file_entry("bogus", result)
+
+        self.assertEqual(result, {})
+
+    def test_main(self):
+        """Tests running the script with output on stdin."""
+        input_data = "fsapfsinfo 20260101\n\nFile entry:\n\tSize\t: 8\n"
+
+        exit_code, output = test_lib.run_script(
+            ["libfsapfs", "fsapfsinfo.py"], input_data=input_data
+        )
+
+        self.assertIsNone(exit_code)
+        self.assertEqual(
+            json.loads(output),
+            {
+                "metadata": {"version": "20260101"},
+                "size": 8,
+            },
+        )
 
 
 if __name__ == "__main__":
